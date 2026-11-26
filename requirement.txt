@@ -1,0 +1,24 @@
+# Core LangChain Framework
+langchain
+langchain-core
+langchain-community
+langchain-text-splitters
+
+# LLM & Embedding Integrations
+langchain-groq
+langchain-huggingface
+sentence-transformers
+
+# Vector Database
+langchain-chroma
+chromadb
+
+# Document Loaders (PDFs, Word, Web, YouTube)
+pypdf
+pymupdf
+beautifulsoup4
+youtube-transcript-api
+
+# Environment & Web UI
+python-dotenv
+streamlit

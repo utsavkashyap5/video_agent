@@ -28,7 +28,6 @@ def download_youtube_audio(url:str) -> str:
         filename = ydl.prepare_filename(info).replace(".webm", ".wav").replace(".m4a", ".wav")
     return filename
 
-data=download_youtube_audio("https://www.youtube.com/watch?v=5MgBikgcWnY")
 
 def convert_to_wav(input_path:str) -> str:
     #Convert any audio/video file to wav format
@@ -38,21 +37,40 @@ def convert_to_wav(input_path:str) -> str:
     audio.export(output_path,format="wav")
     return output_path
 
-final_data = convert_to_wav(data)
+
 
 def chunk_audio(wav_path:str ,chunk_minutes:int = 10) ->list:
     audio = AudioSegment.from_wav(wav_path)
     chunk_ms = chunk_minutes * 60 *1000
-
+    base, _ = os.path.splitext(wav_path)
     chunks = []
 
     for i , start in enumerate(range(0,len(audio),chunk_ms)):
         chunk = audio[start:start+chunk_ms]
-        chunk_path = f"{wav_path}_chunk_{i}.wav"
+        chunk_path = f"{base}_chunk_{i}.wav"
         chunk.export(chunk_path,format ="wav")
 
         chunks.append(chunk_path)
 
     return chunks
 
-chunk_audio(final_data)
+
+
+def process_input(source:str) ->list:
+    if source.startswith("http://") or source.startswith("https://"):
+        print("Detected Youtube URL. Dowwnloading audio...")
+        raw_wav = download_youtube_audio(source)
+        print("Standardizing audio format...")
+        wav_path = convert_to_wav(raw_wav)
+    else:
+        print("Detected local file. Converting to wav...")
+        wav_path = convert_to_wav(source)
+
+    print("Chunking audio...")
+    chunks = chunk_audio(wav_path)
+    print(f"Audio ready - {len(chunks)} chunk(s) created.")
+    return chunks
+
+if __name__ == "__main__":
+    test_chunks = process_input("https://www.youtube.com/watch?v=5MgBikgcWnY")
+    print(test_chunks)

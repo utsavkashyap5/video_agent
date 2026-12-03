@@ -5,3 +5,4 @@ downloads/
 *.wav
 sarvam_outputs/
 transcripts/
+vector_store/

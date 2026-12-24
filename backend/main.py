@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 from backend.api.routes import meetings
-
+from backend.api.routes import db_test
 app = FastAPI(
     title="MeetMind AI",
     description="AI-powered Meeting Intelligence Platform",
@@ -13,7 +13,13 @@ app.include_router(
     tags=["Meetings"]
 )
 
+app.include_router(
+    db_test.router,
+    prefix="/api/v1",
+    tags=["Database"]
+)
 
 @app.get("/")
 def root():
     return {"message": "Welcome to MeetMind AI API"}
+ 

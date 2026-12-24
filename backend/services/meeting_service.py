@@ -1,122 +1,125 @@
-import os 
-import re 
-from pathlib import Path
-from backend.ai import audio_processor
+
+import uuid
+
+from sqlalchemy.orm import Session
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.output_parsers import StrOutputParser
+
+from backend.ai.audio_processor import process_input
 from backend.ai.whisper_transcription import (
     detect_language,
-    transcribe_with_whisper,
+    transcribe_with_whisper
 )
-from backend.ai.sarvam_transcription import(
-    transcribe_with_sarvam
-)
-
-from backend.ai import summarization
-from backend.ai.insights import extract_all_insights
+from backend.ai.sarvam_transcription import transcribe_with_sarvam
+from backend.ai.summarization import get_llm
 from backend.ai.embeddings import add_transcript_to_user_store
+from backend.models import Meeting
 
-TRANSCRIPT_DIR = "transcripts"
 
-def save_transcript(transcript, language ,meeting_id):
-    os.makedirs(TRANSCRIPT_DIR,exist_ok=True)
+def generate_meeting_title(transcript: str) -> str:
 
-    safe_meeting_id = re.sub(
-        r"[^a-zA-Z0-9_-]",
-        "_",
-        str(meeting_id),
+    prompt = ChatPromptTemplate.from_messages([
+        (
+            "system",
+            "Generate a professional meeting title based on the transcript. "
+            "Maximum 8 words. Return only the title."
+        ),
+        ("human", "{text}")
+    ])
+
+    chain = prompt | get_llm() | StrOutputParser()
+
+    title = chain.invoke({
+        "text": transcript[:2500]
+    }).strip().strip('"')
+
+    return title or "Untitled Meeting"
+
+
+def process_meeting(
+    source: str,
+    user_id: uuid.UUID,
+    db: Session
+):
+
+    meeting_id = uuid.uuid4()
+
+    source_url = (
+        source if source.startswith(("http://", "https://"))
+        else None
     )
 
-    filename = f"transcript_{safe_meeting_id}_{language}.txt"
-
-    file_path = os.path.join(
-        TRANSCRIPT_DIR,
-        filename,
-    )
-
-    with open(file_path, "w", encoding="utf-8") as file:
-        file.write(transcript)
-
-    return file_path
-
-def process_meeting(source,user_id, meeting_id):
-    if not source:
-        raise ValueError("Meeting source cannot be empty.")
-
-    if user_id is None:
-        raise ValueError("User ID is required.")
-
-    if not meeting_id:
-        raise ValueError("Meeting ID is required.")
-
-    print("\n========== MEETMIND AI ==========")
-    print("Starting meeting processing...")
-
-    print("\n[1/7] Processing media...")
-
-    processed_files = audio_processor.process_input(source)
-
-    if not processed_files:
-        raise ValueError ("No audio file were generated.")
-
-    print("\n[2/7] Detecting language...")
-
-    language = detect_language(processed_files[0])
-
-    print(f"Detected language:{language}")
-
-
-
-    print("\n[3/7] Transcribing media...")
-
-    if language == "en":
-        transcript = transcribe_with_whisper(
-            processed_files
-        )
-    else:
-        transcript = transcribe_with_sarvam(
-            processed_files,
-            language_code="hi-IN",
-            mode="translate",
-        )
-
-    print("\n[4/7] Saving Transcript....")
-
-    transcript_path = save_transcript(
-        transcript=transcript,
-        language=language,
-        meeting_id=meeting_id
-    )
-
-    print("\n[5/7] Generating title and summary...")
-
-    title = summarization.generate_title(transcript)
-    summary = summarization.summarize(transcript)
-
-    print("\n[6/7] Extracting meeting insights...")
-
-    insights = extract_all_insights(transcript)
-
-    print("\n[7/7] Saving transcript embeddings...")
-
-    add_transcript_to_user_store(
-        transcript=transcript,
+    meeting = Meeting(
+        id=meeting_id,
         user_id=user_id,
-        video_id=meeting_id
+        title="Processing meeting",
+        source_url=source_url,
+        status="processing"
     )
 
-    print("\nMeeting processing completed successfully!")
+    db.add(meeting)
+    db.commit()
 
-    return {
-        "meeting_id": str(meeting_id),
-        "user_id": str(user_id),
-        "title": title,
-        "language": language,
-        "transcript": transcript,
-        "transcript_path": transcript_path,
-        "summary": summary,
-        "insights": {
-            "action_items": insights["action_items"],
-            "key_decisions": insights["key_decisions"],
-            "open_questions": insights["open_questions"],
-        },
-        "status": "completed",
-    }
+    try:
+
+        # 1. Process audio/video
+        processed_files = process_input(source)
+
+        if not processed_files:
+            raise ValueError("Audio processing failed.")
+
+        # 2. Detect language
+        language = detect_language(processed_files[0])
+
+        # 3. Transcribe
+        if language == "en":
+            transcript = transcribe_with_whisper(processed_files)
+        else:
+            transcript = transcribe_with_sarvam(
+                processed_files,
+                language_code="hi-IN",
+                mode="translate"
+            )
+
+        if not transcript or not transcript.strip():
+            raise ValueError("Transcription failed.")
+
+        # 4. Generate title
+        title = generate_meeting_title(transcript)
+
+        # 5. Save transcript and meeting details in PostgreSQL
+        meeting.title = title
+        meeting.transcript = transcript
+        meeting.language = language
+
+        db.commit()
+
+        # 6. Index transcript in ChromaDB
+        add_transcript_to_user_store(
+            transcript=transcript,
+            user_id=str(user_id),
+            video_id=str(meeting_id)
+        )
+
+        # 7. Mark processing complete
+        meeting.status = "completed"
+        db.commit()
+
+        return {
+            "meeting_id": str(meeting_id),
+            "title": title,
+            "language": language,
+            "status": meeting.status
+        }
+
+    except Exception:
+        db.rollback()
+
+        # Preserve the failed meeting record
+        failed_meeting = db.get(Meeting, meeting_id)
+
+        if failed_meeting:
+            failed_meeting.status = "failed"
+            db.commit()
+
+        raise

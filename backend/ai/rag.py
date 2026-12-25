@@ -14,7 +14,7 @@ load_dotenv()
 
 # Configuration
 LLM_MODEL = "openai/gpt-oss-20b"
-RETRIEVAL_COUNT = 4
+RETRIEVAL_COUNT = 2
 
 
 # Initialize Groq model
